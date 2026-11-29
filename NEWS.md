@@ -1,4 +1,4 @@
-# BreastSubtypeR (unreleased)
+# BreastSubtypeR 1.6.2
 
 ## Documentation
 

@@ -15,7 +15,7 @@ Description: A unified interface supports intrinsic molecular subtyping and
     export. These research outputs do not constitute clinical Prosigna assay
     results.
 Encoding: UTF-8
-Version: 1.6.1
+Version: 1.6.2
 biocViews: RNASeq, Software, GeneExpression, Classification, Preprocessing, Visualization,
     mRNAMicroarray, Transcriptomics, ShinyApps
 Authors@R: c(
