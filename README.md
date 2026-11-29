@@ -5,15 +5,16 @@
 [![Bioconductor release package build status](https://bioconductor.org/shields/build/release/bioc/BreastSubtypeR.svg)](https://bioconductor.org/checkResults/release/bioc-LATEST/BreastSubtypeR/ "Bioconductor release build status") [![License: GPL-3](https://img.shields.io/badge/license-GPL--3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 **BreastSubtypeR** is an R/Bioconductor package for intrinsic molecular
-subtyping of breast cancer gene-expression data. It provides a common
-workflow for published nearest-centroid (NC-based) and single-sample
-predictor (SSP-based) methods, multi-method analysis and a local Shiny app.
+subtyping of breast cancer and research risk-of-recurrence (ROR) analysis.
+Run published PAM50 nearest-centroid methods, AIMS or SSPBC individually,
+or compare subtype calls with `BS_Multi()`. Its cohort-aware AUTO mode
+selects methods using receptor annotations and subgroup sizes.
 
-**For research use.** Package outputs are not clinical assay results and
-do not replace validated clinical diagnostics.
+**For research use.** These outputs do not constitute clinical Prosigna
+assay results or replace validated clinical diagnostics.
 
-**Documentation scope:** this README describes GitHub `main`. Bioconductor
-release and devel builds can have different APIs, example data and fixes.
+**Documentation scope:** this README describes `RELEASE_3_24`. GitHub main
+and Bioconductor devel can differ in their APIs, examples and Shiny controls.
 Use the [channel-specific guides](#documentation-and-support) or your installed
 function help when working with another revision.
 
@@ -28,6 +29,16 @@ function help when working with another revision.
 [Research ROR](#research-ror-interpretation) |
 [Shiny](#local-shiny-application) |
 [Support](#documentation-and-support)
+
+## What can I compute?
+
+| Task | Interface | Available outputs | Guide |
+| --- | --- | --- | --- |
+| Subtype with PAM50 and calculate research ROR | `BS_parker()` | Subtype calls in `BS.all`, Spearman centroid correlations and continuous ROR-S and ROR-P scores in `score.ROR` | [Research ROR](#research-ror-interpretation) |
+| Classify a single sample | `BS_AIMS()` or `BS_sspbc()` subtype models | Subtype calls (`cl`) and fitted class posteriors (`all.probs`) | [Supported methods](#supported-methods) |
+| Assign a native SSP-ROR category | `BS_sspbc()` with `ssp.name = "ssp.ror"` | Predicted bin and fitted bin-membership posteriors | [SSP-ROR interpretation](#research-ror-interpretation) |
+| Compare subtype calls | `BS_Multi()` with named methods or AUTO | One call per available method and sample, plus Shannon entropy across calls | [Quick start](#quick-start) |
+| Visualize and export results | `iBreastSubtypeR()` | Plots and TSV downloads of calls, with optional full metrics for supported nearest-centroid methods | [Shiny workflow](#local-shiny-application) |
 
 ## Installation
 

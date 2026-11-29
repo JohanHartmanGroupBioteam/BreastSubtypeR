@@ -1,3 +1,11 @@
+# BreastSubtypeR (unreleased)
+
+## Documentation
+
+* The package metadata and README task table clarify which existing methods
+  return subtype calls, centroid correlations, research ROR scores and
+  single-sample model posteriors.
+
 # BreastSubtypeR 1.6.1
 
 * In Shiny, replacing a dataset in the same session could reuse the previous

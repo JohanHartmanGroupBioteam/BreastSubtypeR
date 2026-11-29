@@ -749,7 +749,11 @@ server <- function(input, output, session) {
     showModal(modalDialog(
       title = "About & Citation", easyClose = TRUE, footer = NULL,
       HTML(paste0(
-        "<p><b>BreastSubtypeR</b> — intrinsic molecular subtyping for breast cancer (R/Bioconductor).</p>",
+        "<p><b>BreastSubtypeR</b> assigns intrinsic breast cancer subtypes. ",
+        "Use AUTO to compare subtype calls across methods. Full metrics for supported ",
+        "single nearest-centroid methods include centroid correlations and research ",
+        "ROR-S and ROR-P scores.</p>",
+        "<p>These research outputs do not constitute clinical Prosigna assay results.</p>",
         "<p><b>Please cite:</b><br/>",
         "Yang Q., Hartman J., Sifakis E.G. <em>BreastSubtypeR</em>. ",
         "<em>NAR Genomics and Bioinformatics</em> (2025). ",

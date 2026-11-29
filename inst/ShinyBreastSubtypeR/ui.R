@@ -100,7 +100,7 @@ ui <- bslib::page_fluid(
       class = "app-logo", border_radius = "none"),
     div(
       h1("iBreastSubtypeR"),
-      p("Intrinsic molecular subtyping with published classifiers."),
+      p("Explore breast cancer subtypes with PAM50, AIMS and SSPBC."),
       div(class = "header-meta",
         span(class = "research-label", "For research use"),
         span("The application runs locally in your R session."),
