@@ -1,3 +1,11 @@
+# BreastSubtypeR (development)
+
+## Documentation
+
+* The package metadata and README task table clarify which existing methods
+  return subtype calls, centroid correlations, research ROR scores and
+  single-sample model posteriors.
+
 # BreastSubtypeR 1.7.0
 
 * The Shiny example selector loads OSLO2-EMIT0 or TCGA-BRCA with its

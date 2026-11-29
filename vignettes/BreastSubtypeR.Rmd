@@ -89,26 +89,34 @@ citation("BreastSubtypeR")
 
 # Brief description
 
-Breast cancer (BC) is a biologically heterogeneous disease with intrinsic molecular subtypes (e.g., Luminal A, Luminal B, HER2-enriched, Basal-like, Normal-like) that inform biological interpretation and clinical decision-making. While clinical assays such as **Prosigna** provide standardized subtyping in the clinic, research implementations have proliferated and diverge in pre-processing, gene mapping, and algorithmic assumptions—reducing reproducibility and complicating cross-cohort analyses.
-
-**BreastSubtypeR** consolidates multiple published gene-expression signature classifiers into a unified, assumption-aware Bioconductor package with:
-
-- a unified multi-method API (run many classifiers in one call),
-- **AUTO** mode for cohort-aware method selection,
-- standardized, method-specific pre-processing for multiple input types (raw counts, log2-normalized RNA-seq expression, log2-processed arrays),
-- Entrez ID–based probe/gene mapping,
-- and a local Shiny app (`iBreastSubtypeR`) for non-programmers.
-
+Breast cancer intrinsic subtypes include Luminal A, Luminal B, HER2-enriched,
+Basal-like and Normal-like. **BreastSubtypeR** lets you assign subtypes with
+individual gene-expression classifiers and compare the calls they make for
+the same tumor. Its nearest-centroid methods also support research
+risk-of-recurrence (ROR) analysis. Clinical Prosigna results require the
+validated assay workflow.
 
 ## Features
 
--   **Unified interface for published methods:** consolidates PAM50 variants, AIMS, ssBC/sspbc, and others under one consistent API.
--   **Run multiple methods at once (`BS_Multi`):** execute several classifiers in a single call and compare results side by side.
--   **AUTO (cohort-aware selection):** selects methods using implemented receptor-annotation and subgroup-size rules; returns per-method calls.
--   **Method-specific pre-processing:** routes raw RNA-seq counts, or log2-normalized RNA-seq/microarray/nCounter expression with `RawCounts = FALSE`.
--   **Robust mapping:** Entrez ID–based gene mapping with conflict resolution.
--   **Local Shiny app (`iBreastSubtypeR`):** point-and-click analysis in your local R session.
--   **Reproducibility:** Bioconductor distribution, unit tests, vignettes, and `SummarizedExperiment` compatibility.
+- **Prepare expression data.** `Mapping()` maps probes to Entrez Gene IDs
+  and prepares method-specific inputs from RNA-seq counts with gene lengths
+  or appropriately log2-normalized RNA-seq, microarray or nCounter data.
+  Check the [input requirements](#input-types) for the method and platform.
+- **Interpret nearest-centroid outputs.** PAM50 implementations return subtype
+  calls, correlations with the subtype centroids and research ROR-S and ROR-P
+  scores. The Parker `Confidence` field summarizes a correlation test with
+  the assigned centroid.
+- **Interpret single-sample predictions.** AIMS predicts one of five subtypes.
+  SSPBC has separate four- and five-class subtype models. Both predictors return
+  subtype calls and fitted class posteriors. A separate SSPBC model
+  predicts [native SSP-ROR bins](#native-ssp-ror-bins-for-research-use) and
+  returns posteriors for membership in those bins.
+- **Compare classifiers.** `BS_Multi()` returns per-method calls and uses
+  Shannon entropy to summarize disagreement among available calls for each
+  sample. Its AUTO mode selects methods using receptor annotations and
+  subgroup sizes.
+- **Explore results interactively.** `iBreastSubtypeR()` runs the local
+  Shiny app for analysis, visualization and export of current results.
 
 ## Implemented approaches
 
@@ -855,7 +863,7 @@ AUTO continues to return separate method calls without consensus voting.
 
 # Shiny app
 
-For users new to R, we offer an intuitive Shiny app for interactive molecular subtyping.
+The Shiny app displays subtype calls, plots and method-specific downloads.
 
 ## Launch the local Shiny app
 
@@ -870,20 +878,21 @@ install.packages(c("shiny", "bslib"))
 ```
 
 The launcher runs the Shiny application locally in your R session. Uploaded
-inputs are processed by that local application; remotely hosting Shiny is a
-separate deployment with different data-handling responsibilities.
+inputs are processed in that session. An explicitly configured example-only
+host processes packaged examples remotely and disables all file uploads.
+The following steps describe local use.
 
 **What you can do**:\
 - Upload expression, clinical, and feature-annotation tables (clinical lives in `colData`).\
 - Run single methods, or run multiple classifiers at once with `BS_Multi` and `AUTO` enabled for cohort-aware selection.\
 - Choose 5-class (incl. Normal-like) or 4-class (AIMS is 5-class only).\
-- Inspect per-sample concordance (entropy), heatmap and pie summaries.\
+- Inspect per-sample disagreement (Shannon entropy) in AUTO, or heatmaps and pie charts for individual methods.\
 - Export current Calls-only results, or Full metrics for supported single NC methods and either SSPBC subtype classifier. AUTO and AIMS provide Calls-only exports. NC Full metrics include ROR-S/ROR-P; enabling **Use clinical variables (ROR)** adds clinical ROR-C/ROR-PC outputs for patients with usable codes. Invalid size codes generate a warning and missing clinical scores and groups for affected patients. A missing clinical column or observation disables clinical output for the cohort. AUTO exports calls and entropy with clinical ROR disabled.
 
 ## Preprocessing, prediction and downloads
 
-The following workflow describes the current GitHub interface; installed
-Bioconductor builds can have an older interface.
+This workflow describes the local interface in this development revision.
+Consult the vignette shipped with your installed version for its controls.
 
 **1. Data and preprocessing.** Upload all three tables: expression with feature IDs in the first column and
 sample IDs as column names, clinical metadata with `PatientID`, and annotation
