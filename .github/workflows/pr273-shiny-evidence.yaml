@@ -1,0 +1,100 @@
+name: Focused Shiny validation for PR 273
+on:
+  push:
+    branches: [qa/pr273-90d9b16-shiny]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      R_BIOC_VERSION: '3.25'
+      R_KEEP_PKG_SOURCE: 'yes'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact integrated candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 90d9b16ba40c888c93d94656b67add45a056a027
+          persist-credentials: false
+      - name: Verify the source
+        run: |
+          test "$(git rev-parse HEAD)" = 90d9b16ba40c888c93d94656b67add45a056a027
+          test "$(git rev-parse 'HEAD^{tree}')" = 8d39829b86d315302f5d72bde5ed3ebf5bfb0ddc
+          mkdir -p "$RUNNER_TEMP/shiny-evidence"
+          git show -s --format='%H %T %P' > "$RUNNER_TEMP/shiny-evidence/source.txt"
+      - uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+        with:
+          r-version: devel
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+        with:
+          dependencies: '"all"'
+          extra-packages: |
+            any::rcmdcheck
+            any::jsonlite
+            any::gert
+            bioc::BiocVersion
+            bioc::BiocCheck
+          needs: check
+          cache-version: package-validation-bioc-3.25-r-devel-v1
+      - name: Verify runtime and install candidate
+        run: |
+          Rscript --vanilla -e 'stopifnot(getRversion() >= "4.7.0", getRversion() < "4.8", grepl("development", R.version$status), as.character(BiocManager::version()) == "3.25", !length(find.package("BreastSubtypeR", quiet=TRUE))); print(sessionInfo())'
+          R CMD INSTALL --install-tests . 2>&1 | tee "$RUNNER_TEMP/shiny-evidence/install.log"
+      - name: Exercise the installed interface and About dialog in both profiles
+        shell: Rscript {0}
+        run: |
+          library(shiny)
+          library(BreastSubtypeR)
+          out <- file.path(Sys.getenv("RUNNER_TEMP"), "shiny-evidence")
+          setwd(system.file("ShinyBreastSubtypeR", package="BreastSubtypeR", mustWork=TRUE))
+          for (profile in c("local", "example-only")) {
+              options(BreastSubtypeR.profile=profile)
+              app <- new.env(parent=asNamespace("shiny"))
+              sys.source("server.R", app)
+              sys.source("ui.R", app)
+              html <- as.character(app$ui)
+              stopifnot(grepl("Explore breast cancer subtypes with PAM50, AIMS and SSPBC.", html, fixed=TRUE))
+              profile_text <- if (profile == "local") "The application runs locally in your R session." else "All file uploads are disabled."
+              stopifnot(grepl(profile_text, html, fixed=TRUE))
+              modal <- character()
+              app$showModal <- function(ui, ...) modal <<- as.character(ui)
+              shiny::testServer(app$server, {
+                  session$setInputs(BSmethod="AUTO Mode", k_subtypes="5", about=1)
+              })
+              for (text in c("assigns intrinsic breast cancer subtypes.", "Use AUTO to compare subtype calls across methods.",
+                             "ROR-S and ROR-P scores.", "These research outputs do not constitute clinical Prosigna assay results.",
+                             "https://doi.org/10.1093/nargab/lqaf131")) {
+                  stopifnot(length(modal) == 1L, grepl(text, modal, fixed=TRUE))
+              }
+              writeLines(html, file.path(out, paste0(profile, "-interface.html")))
+              writeLines(modal, file.path(out, paste0(profile, "-about.html")))
+              message("Verified installed interface, profile messaging and About dialog: ", profile)
+          }
+      - name: Run existing Shiny regression files against the installation
+        shell: Rscript {0}
+        run: |
+          library(testthat)
+          library(BreastSubtypeR)
+          out <- file.path(Sys.getenv("RUNNER_TEMP"), "shiny-evidence")
+          suites <- testthat::test_dir("tests/testthat", filter="^(auto-ssbc-shiny|shiny-)",
+              package="BreastSubtypeR", load_package="installed", reporter="summary")
+          cases <- as.data.frame(suites)
+          write.csv(cases[, setdiff(names(cases), "result")], file.path(out, "shiny-cases.csv"), row.names=FALSE)
+          expected <- list.files("tests/testthat", pattern="^test-(auto-ssbc-shiny|shiny-).*\\.R$")
+          stopifnot(length(expected) == 11L, setequal(expected, unique(cases$file)),
+                    !any(cases$failed), !any(cases$error))
+          print(colSums(cases[, c("passed","failed","warning","skipped","error")]))
+      - name: Retain focused evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: pr273-shiny-evidence-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shiny-evidence
+          retention-days: 14
+          if-no-files-found: error
