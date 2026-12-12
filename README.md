@@ -5,15 +5,16 @@
 [![Bioconductor release package build status](https://bioconductor.org/shields/build/release/bioc/BreastSubtypeR.svg)](https://bioconductor.org/checkResults/release/bioc-LATEST/BreastSubtypeR/ "Bioconductor release build status") [![License: GPL-3](https://img.shields.io/badge/license-GPL--3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 **BreastSubtypeR** is an R/Bioconductor package for intrinsic molecular
-subtyping of breast cancer gene-expression data. It provides a common
-workflow for published nearest-centroid (NC-based) and single-sample
-predictor (SSP-based) methods, multi-method analysis and a local Shiny app.
+subtyping of breast cancer and research risk-of-recurrence (ROR) analysis.
+Run published PAM50 nearest-centroid methods, AIMS or SSPBC individually,
+or compare subtype calls with `BS_Multi()`. Its cohort-aware AUTO mode
+selects methods using receptor annotations and subgroup sizes.
 
-**For research use.** Package outputs are not clinical assay results and
-do not replace validated clinical diagnostics.
+**For research use.** These outputs do not constitute clinical Prosigna
+assay results or replace validated clinical diagnostics.
 
-**Documentation scope:** this README describes GitHub `main`. Bioconductor
-release and devel builds can have different APIs, example data and fixes.
+**Documentation scope:** this README describes this GitHub development revision.
+GitHub main and Bioconductor builds can differ in their APIs, examples and Shiny controls.
 Use the [channel-specific guides](#documentation-and-support) or your installed
 function help when working with another revision.
 
@@ -28,6 +29,16 @@ function help when working with another revision.
 [Research ROR](#research-ror-interpretation) |
 [Shiny](#local-shiny-application) |
 [Support](#documentation-and-support)
+
+## What can I compute?
+
+| Task | Interface | Available outputs | Guide |
+| --- | --- | --- | --- |
+| Subtype with PAM50 and calculate research ROR | `BS_parker()` | Subtype calls in `BS.all`, Spearman centroid correlations and continuous ROR-S and ROR-P scores in `score.ROR` | [Research ROR](#research-ror-interpretation) |
+| Classify a single sample | `BS_AIMS()` or `BS_sspbc()` subtype models | Subtype calls (`cl`) and fitted class posteriors (`all.probs`) | [Supported methods](#supported-methods) |
+| Assign a native SSP-ROR category | `BS_sspbc()` with `ssp.name = "ssp.ror"` | Predicted bin and fitted bin-membership posteriors | [SSP-ROR interpretation](#research-ror-interpretation) |
+| Compare subtype calls | `BS_Multi()` with named methods or AUTO | One call per available method and sample, plus Shannon entropy across calls | [Quick start](#quick-start) |
+| Visualize and export results | `iBreastSubtypeR()` | Plots and TSV downloads of calls, with optional full metrics for supported nearest-centroid methods and SSPBC | [Shiny workflow](#local-shiny-application) |
 
 ## Installation
 
@@ -273,25 +284,39 @@ for preparation, sample alignment and the OSLO scale limitation.
 BreastSubtypeR::iBreastSubtypeR()
 ```
 
-The app runs locally in your R session. Install optional interface
-dependencies if needed:
+The launcher processes your data in your local R session. An explicitly
+configured example-only host processes packaged examples remotely and
+disables file uploads, including custom PAM50 references.
+
+Install optional interface dependencies if needed:
 
 ```r
 install.packages(c("shiny", "bslib"))
 ```
 
-1. **Data and preprocessing:** choose **Load example data...** or upload your
-   expression, clinical and annotation tables, select the data type, then
+1. **Data and preprocessing:** choose OSLO2-EMIT0 or TCGA-BRCA in **Load example data...**.
+   The app sets the example's data type. For manual uploads, supply expression,
+   clinical and annotation tables and select the data type. Then
    click **Preprocess & map**. **Input coverage** describes the current
    successful mapping.
 2. **Analysis settings:** select a method and its settings, then click
    **Run subtyping**. Before successful preprocessing, AUTO displays
    **AUTO: awaiting preprocessing**. After mapping, it shows readiness
    counts or guidance for genuinely blocked annotations.
+   A custom PAM50 reference applies to one dataset. Confirming an example or
+   replacing a primary upload retires it. Canceling the dialog or remapping
+   the same inputs keeps it.
 3. **Results and downloads:** inspect the current results and download
    tab-separated text (TSV), saved with a `.txt` extension. AUTO exports
    separate method calls and entropy;
-   **Full metrics (incl. ROR)** is available for supported single NC methods.
+   **Full metrics (incl. ROR)** is available for supported single NC methods
+   and for SSPBC in either class setting. SSPBC starts with **Calls only**.
+   Selecting full metrics adds native subtype posteriors, categorical SSP.ROR
+   bins, bin-membership posteriors and evaluable rule counts per sample.
+   Incomplete SSP.ROR rule coverage is reported in the app and TSV. With zero
+   evaluable SSP.ROR rules, bin posteriors reflect training-set frequencies alone.
+   Both SSPBC exports quote the PatientID column when an ID contains a tab,
+   line break, double quote or hash. Read IDs as text to preserve their spelling.
 
 For expression uploads, use comma-delimited `.csv` or tab-delimited text with
 genes in rows and sample IDs in the header. Label the gene-ID column `probe`

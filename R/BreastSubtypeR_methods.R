@@ -17,30 +17,29 @@
 #'
 NULL
 
-#' BreastSubtypeR: A Unified R/Bioconductor Package
-#' for Intrinsic Molecular Subtyping in Breast Cancer Research
-#'
+#' BreastSubtypeR: Cohort-Aware Intrinsic Molecular Subtyping of Breast Cancer
 #'
 #' @name BreastSubtypeR
 #' @aliases NULL
 #' @docType package
 #'
 #' @description
-#' **BreastSubtypeR** is an R/Bioconductor package that unifies multiple
-#' published intrinsic subtyping (IS) methods for breast cancer into a single,
-#' reproducible framework. It supports both nearest-centroid (NC-based) and
-#' single-sample predictor (SSP-based) classifiers. **AUTO mode** selects
-#' methods using implemented receptor-annotation and subgroup-size rules
-#' and returns per-method calls without a consensus prediction.
+#' **BreastSubtypeR** provides published nearest-centroid methods, including
+#' PAM50, and the AIMS and SSPBC single-sample predictors for breast cancer.
+#' [BS_parker()] returns subtype calls, centroid correlations and research
+#' risk-of-recurrence (ROR) scores, including ROR-S and ROR-P. AIMS and
+#' SSPBC subtype models return calls and fitted class posteriors. The
+#' separate SSPBC ROR model assigns categorical bins.
 #'
-#' By standardizing input handling, applying method-specific normalization,
-#' and providing probe-to-gene mapping, BreastSubtypeR offers a common
-#' workflow for comparing published classifiers. A companion Shiny app
-#' (**iBreastSubtypeR**) runs in the user's local R session.
-#' Outputs are for research use and do not replace validated clinical
-#' diagnostics. AUTO selection does not establish complete input adequacy
-#' or clinical validity. [InputCoverage()] provides descriptive reporting
-#' of processed inputs without changing method eligibility.
+#' [BS_Multi()] compares calls across methods. Its AUTO mode selects methods
+#' using receptor annotations and subgroup sizes and returns per-method calls.
+#' AUTO selection does not establish complete input adequacy or clinical
+#' validity. [InputCoverage()] provides descriptive coverage reporting without
+#' changing method eligibility. Check the input requirements of each selected
+#' method.
+#' [iBreastSubtypeR()] supports interactive analysis, visualization and
+#' export in a local R session. These research outputs do not constitute
+#' clinical Prosigna assay results.
 #'
 #' ## Workflow
 #' 1. **Data Input**: Supply a gene expression dataset as a `SummarizedExperiment`.
@@ -60,8 +59,8 @@ NULL
 #'   method IDs under one interface.
 #' - **AUTO mode**: Uses implemented cohort rules based on receptor
 #'   annotations and subgroup sizes; returns separate method calls.
-#' - **standardized normalization**: Upper-quartile log2-CPM for NC-based
-#'   methods; FPKM for SSP-based methods.
+#' - **Raw-count preprocessing**: Upper-quartile log2-CPM for NC-based
+#'   methods and linear FPKM for SSP-based methods.
 #' - **Gene mapping**: Entrez ID-based mapping with conflict resolution.
 #' - **Dual accessibility**: A Bioconductor-compliant R API and a local Shiny app
 #'   (iBreastSubtypeR).
