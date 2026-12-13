@@ -10,7 +10,7 @@ establish native SSP-ROR preparation or training-input equivalence.
 Reconstruction requires the approved generation implementation
 `cb7a7c70e0f94e1690d15ac2ec2b464a40934f36`, R 4.5.2 on Windows and the recorded
 [dependency stack](manifests/reconstruction-software-v1.tsv), plus the retained
-external sources and original complete historical objects. Current main is not
+external sources and original complete historical objects. The current development branch is not
 the approved generation implementation: its fingerprint rejection is intentional.
 The separately pinned f878f58c replay and post-#219 instructions below do not
 relax this verification.
@@ -78,7 +78,7 @@ separate from local computational reproducibility; see the
 Input model files originated at
 `6b2a4ab16798493f87713a91cee4674b2ae4df8e` and are unchanged at
 `cb7a7c70e0f94e1690d15ac2ec2b464a40934f36` (both package version 1.5.12).
-Approved-artifact generation used the latter implementation; supported current-main replay is documented below.
+Approved-artifact generation used the latter implementation; the separately pinned replay is documented below.
 Function fingerprints reject incompatible installed implementations.
 
 OSLO preserves all original 356 rows, 36,312 values and 102 samples. The 213
@@ -207,7 +207,7 @@ The complete-generation dependency versions and build versions are recorded in m
 
 Archived public source URLs and the exact org.Hs.eg.db 3.21.0 annotation snapshot identifiers are retained in manifests/source-origins-v1.tsv, joined to the verified hashes. These are historical retrieval origins, not a promise of current download availability; automatic downloads are intentionally absent. Local reconstruction requires access to the retained archive and pinned dependency stack.
 
-## Stage 3C: original inputs and current main
+## Stage 3C: original inputs and the pinned main revision
 
 Dataset reconstruction now requires `--historical-dir` containing the original
 `OSLO2EMIT0obj.RData` and `TCGABRCAobj.RData` files. Their SHA-256 values remain
@@ -220,7 +220,7 @@ explicit directory, `archive/` against `--archive`, and `package/` against the
 source checkout. No script downloads sources automatically.
 
 The approved artifacts were generated at cb7a7c70. Stage 3C also validates
-default Mapping and complete predictions under current main
+default Mapping and complete predictions at the historical main commit
 `f878f58c1c12ca6f1cd5bf4489667935bf25969b`. Versioned function manifests identify
 both supported implementations; the new manifest pins all 92 namespace
 functions. Each reconstruction records its actual source commit and the
@@ -262,7 +262,7 @@ from this integration checkout; only the installed implementation comes from
 the explicitly pinned generation checkout. The original checkout's historical
 packaged objects must not be substituted for the approved comparison objects.
 
-The existing f878f58c replay remains separately pinned. Do not install current
-main and bypass a fingerprint rejection. Function serialization fingerprints
+The existing f878f58c replay remains separately pinned. Do not install the current
+development branch and bypass a fingerprint rejection. Function serialization fingerprints
 and exact-value replay also depend on the recorded environment; passing Linux
 compatibility tests does not establish cross-platform reconstruction identity.

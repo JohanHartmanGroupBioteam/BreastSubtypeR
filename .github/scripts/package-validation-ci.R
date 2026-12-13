@@ -1,4 +1,13 @@
-# CI-only helper for .github/workflows/BiocCheck.yaml.
+# CI-only helper for .github/workflows/package-validation.yaml.
+#
+# Derived from .github/scripts/bioccheck-ci.R, which stays unchanged for the
+# existing BiocCheck and release-validation workflows until the migration is
+# complete. Differences from that helper: the expected R and Bioconductor
+# versions come from the CI lane (.github/ci/lanes.json, resolved by
+# resolve-ci-lane.sh and passed as environment variables) instead of being
+# fixed in the code; the lane, the source tree and the R build are recorded
+# and checked; and the summary describes the consolidated Package validation
+# job, in which BiocCheck findings gate the job like R CMD check findings.
 #
 # Not part of the package: .Rbuildignore excludes .github, and the workflow
 # verifies that the built tarball contains no .github files. Every mode runs
@@ -8,11 +17,17 @@
 # The process exit status is the gate for every check mode:
 #   0  the check completed and reported no ERROR and no WARNING
 #   1  the check completed and reported at least one ERROR or WARNING
-#   2  the check did not complete, its result was missing or malformed, or
-#      the identity of the checked tarball/installation was not established
+#   2  the check did not complete, its result was missing or malformed, the
+#      CI lane was missing or invalid, or the identity of the checked
+#      source/tarball/installation was not established
 # NOTEs never change the exit status; they are recorded and summarised.
 #
-# Usage: Rscript bioccheck-ci.R <mode> <args...>
+# Lane variables, required by the lane, environment and bioccheck modes and
+# shown by the summary: CI_LANE, CI_TARGET_BRANCH, CI_R_VERSION ("X.Y" or
+# "devel"), CI_BIOC_VERSION ("X.Y"), CI_CACHE_NAMESPACE, CI_LANES_SHA256.
+#
+# Usage: Rscript package-validation-ci.R <mode> <args...>
+#   lane
 #   environment SOURCE_DIR OUT_DIR
 #   gitclone    SOURCE_DIR OUT_DIR
 #   rcmdcheck   RCHECK_DIR OUT_DIR
@@ -23,7 +38,6 @@
 
 EXIT_FINDINGS <- 1L
 EXIT_INCOMPLETE <- 2L
-EXPECTED_BIOC <- "3.24"
 # GitHub CI only: account requirements must be verified separately.
 # https://bioconductor.org/packages/devel/bioc/vignettes/BiocCheck/inst/doc/BiocCheck.html
 BIOCCHECK_CI_OPTIONS <- list(`no-check-bioc-help` = TRUE)
@@ -58,6 +72,95 @@ require_file <- function(path, what) {
 
 same_path <- function(a, b)
     identical(normalizePath(a, winslash = "/"), normalizePath(b, winslash = "/"))
+
+# CI lane -----------------------------------------------------------------
+
+lane_from_env <- function() {
+    get <- function(v) Sys.getenv(v, "")
+    list(
+        id = get("CI_LANE"),
+        target_branch = get("CI_TARGET_BRANCH"),
+        r_version = get("CI_R_VERSION"),
+        bioc_version = get("CI_BIOC_VERSION"),
+        cache_namespace = get("CI_CACHE_NAMESPACE"),
+        lanes_sha256 = get("CI_LANES_SHA256")
+    )
+}
+
+lane_problems <- function(lane) {
+    p <- character()
+    ok <- function(x, re) length(x) == 1L && !is.na(x) && grepl(re, x)
+    if (!ok(lane$id, "^[a-z0-9][a-z0-9.-]*$"))
+        p <- c(p, "CI_LANE is missing or malformed")
+    if (!ok(lane$target_branch, "^[A-Za-z0-9._/-]+$"))
+        p <- c(p, "CI_TARGET_BRANCH is missing or malformed")
+    if (!ok(lane$r_version, "^(devel|[0-9]+\\.[0-9]+)$"))
+        p <- c(p, "CI_R_VERSION must be X.Y or devel")
+    if (!ok(lane$bioc_version, "^[0-9]+\\.[0-9]+$"))
+        p <- c(p, "CI_BIOC_VERSION must be X.Y")
+    if (!ok(lane$cache_namespace, "^[A-Za-z0-9][A-Za-z0-9._-]*$"))
+        p <- c(p, "CI_CACHE_NAMESPACE is missing or malformed")
+    else if (ok(lane$bioc_version, "^[0-9]+\\.[0-9]+$") &&
+        !grepl(paste0("bioc-", lane$bioc_version), lane$cache_namespace, fixed = TRUE))
+        p <- c(p, "CI_CACHE_NAMESPACE does not contain bioc-<CI_BIOC_VERSION>")
+    if (!ok(lane$lanes_sha256, "^[0-9a-f]{64}$"))
+        p <- c(p, "CI_LANES_SHA256 is missing or malformed")
+    p
+}
+
+require_lane <- function() {
+    lane <- lane_from_env()
+    problems <- lane_problems(lane)
+    if (length(problems))
+        abort("invalid CI lane: ", paste(problems, collapse = "; "))
+    lane
+}
+
+major_minor <- function(x) {
+    x <- as.character(x)
+    if (length(x) != 1L || is.na(x) || !grepl("^[0-9]+\\.[0-9]+", x))
+        return(NA_character_)
+    sub("^([0-9]+\\.[0-9]+).*$", "\\1", x)
+}
+
+# NULL if the running R matches the lane, otherwise a problem description.
+# "X.Y" accepts any X.Y.z build that is not R-devel; "devel" requires R-devel.
+r_version_problem <- function(expected, version, status) {
+    version <- as.character(version)
+    devel <- identical(status, "Under development (unstable)")
+    if (identical(expected, "devel")) {
+        if (!devel)
+            return(sprintf("expected R-devel, found R %s%s", version,
+                if (nzchar(status)) sprintf(" (%s)", status) else ""))
+        return(NULL)
+    }
+    parts <- suppressWarnings(as.integer(strsplit(expected, ".", fixed = TRUE)[[1L]]))
+    if (length(parts) != 2L || anyNA(parts))
+        return(sprintf("invalid expected R version '%s'", expected))
+    v <- package_version(version)
+    lo <- package_version(sprintf("%d.%d.0", parts[1L], parts[2L]))
+    hi <- package_version(sprintf("%d.%d.0", parts[1L], parts[2L] + 1L))
+    if (devel || v < lo || v >= hi)
+        return(sprintf("expected R %s.x, found R %s%s", expected, version,
+            if (nzchar(status)) sprintf(" (%s)", status) else ""))
+    NULL
+}
+
+# NULL if an installed BiocVersion belongs to the lane, otherwise a problem.
+bioc_version_problem <- function(expected, installed) {
+    found <- major_minor(installed)
+    if (is.na(found) || !identical(found, expected))
+        return(sprintf("expected BiocVersion %s.x, found %s", expected,
+            paste(as.character(installed), collapse = " ")))
+    NULL
+}
+
+run_lane <- function() {
+    lane <- require_lane()
+    message("CI lane ", lane$id, " for ", lane$target_branch, ": R ", lane$r_version,
+        ", Bioconductor ", lane$bioc_version, ", cache ", lane$cache_namespace)
+    0L
+}
 
 gate_status <- function(counts) {
     if (counts[["error"]] + counts[["warning"]] > 0L) EXIT_FINDINGS else 0L
@@ -116,6 +219,8 @@ bioccheck_findings <- function(res) {
 run_environment <- function(source_dir, out_dir) {
     out <- file.path(out_dir, "environment.json")
     write_result(list(stage = "environment", completed = FALSE), out)
+    lane <- require_lane()
+    EXPECTED_BIOC <- lane$bioc_version
     pkg <- read.dcf(require_file(
         file.path(source_dir, "DESCRIPTION"), "DESCRIPTION"
     ))[, "Package"]
@@ -168,19 +273,33 @@ run_environment <- function(source_dir, out_dir) {
         error = function(e) paste("unavailable:", conditionMessage(e))
     )
 
+    git_out <- function(...) {
+        out <- tryCatch(system2("git", shQuote(c("-C", source_dir, ...)),
+            stdout = TRUE, stderr = FALSE), error = function(e) character())
+        if (length(out) == 1L) out else NA_character_
+    }
+    git_head <- git_out("rev-parse", "HEAD")
+    git_tree <- git_out("rev-parse", "HEAD^{tree}")
+
     problems <- character()
-    if (r_version < "4.6.0" || r_version >= "4.7.0")
-        problems <- c(problems, paste("expected R 4.6.x, found R", r_version))
-    if (bioc_version < EXPECTED_BIOC || bioc_version >= "3.25")
-        problems <- c(problems, paste(
-            "expected BiocVersion 3.24.x, found", bioc_version
-        ))
+    problems <- c(problems, r_version_problem(
+        lane$r_version, r_version, R.version$status
+    ))
+    problems <- c(problems, bioc_version_problem(EXPECTED_BIOC, bioc_version))
     if (!identical(bioc_reported, EXPECTED_BIOC))
         problems <- c(problems, paste(
-            "BiocManager::version() reports", bioc_reported
+            "BiocManager::version() reports", bioc_reported,
+            "but the lane requires", EXPECTED_BIOC
         ))
     if (!identical(Sys.getenv("R_BIOC_VERSION"), EXPECTED_BIOC))
-        problems <- c(problems, "R_BIOC_VERSION is not 3.24")
+        problems <- c(problems, paste("R_BIOC_VERSION is not", EXPECTED_BIOC))
+    if (is.na(git_head) || is.na(git_tree))
+        problems <- c(problems, "the source revision could not be read with git")
+    else if (nzchar(Sys.getenv("GITHUB_SHA")) &&
+        !identical(git_head, Sys.getenv("GITHUB_SHA")))
+        problems <- c(problems, paste(
+            "checkout HEAD", git_head, "is not GITHUB_SHA", Sys.getenv("GITHUB_SHA")
+        ))
     for (p in c("BiocCheck", "BiocVersion", "gert", "jsonlite", "rcmdcheck"))
         if (!p %in% pkgs$Package)
             problems <- c(problems, paste(p, "is not installed"))
@@ -189,13 +308,13 @@ run_environment <- function(source_dir, out_dir) {
     ]
     if (length(mixed))
         problems <- c(problems, paste(
-            "Bioconductor packages not installed from a 3.24 repository:",
+            "Bioconductor packages not installed from a", EXPECTED_BIOC, "repository:",
             paste(mixed, collapse = ", ")
         ))
     for (p in c("BiocCheck", "BiocVersion"))
         if (!p %in% bioc_pkgs$Package[bioc_pkgs$repo_version %in% EXPECTED_BIOC])
             problems <- c(problems, paste(
-                p, "has no recorded Bioconductor 3.24 repository"
+                p, "has no recorded Bioconductor", EXPECTED_BIOC, "repository"
             ))
     preinstalled <- find.package(pkg, lib.loc = .libPaths(), quiet = TRUE)
     if (length(preinstalled))
@@ -208,7 +327,11 @@ run_environment <- function(source_dir, out_dir) {
         stage = "environment",
         completed = TRUE,
         problems = I(problems),
+        lane = lane,
         R = R.version.string,
+        R_status = R.version$status,
+        R_svn_rev = R.version[["svn rev"]],
+        R_nickname = R.version$nickname,
         R_home = R.home(),
         platform = R.version$platform,
         BiocVersion = as.character(bioc_version),
@@ -227,8 +350,8 @@ run_environment <- function(source_dir, out_dir) {
         bioconductor_packages = nrow(bioc_pkgs),
         installed_packages = nrow(pkgs),
         key_packages = key_pkgs,
-        git_head = system2("git", c("-C", shQuote(source_dir), "rev-parse", "HEAD"),
-            stdout = TRUE),
+        git_head = git_head,
+        git_tree = git_tree,
         github = list(
             event = Sys.getenv("GITHUB_EVENT_NAME"),
             ref = Sys.getenv("GITHUB_REF"),
@@ -239,6 +362,8 @@ run_environment <- function(source_dir, out_dir) {
         )
     )
     write_result(rec, out)
+    message("CI lane ", lane$id, " (", lane$target_branch, "): R ",
+        lane$r_version, ", Bioconductor ", lane$bioc_version)
     message(R.version.string, "; BiocVersion ", bioc_version,
         "; BiocManager::version() ", bioc_reported,
         "; BiocCheck ", rec$BiocCheck)
@@ -347,6 +472,7 @@ run_bioccheck <- function(tarball, rcheck_dir, build_output, out_dir) {
     out <- file.path(out_dir, "bioccheck-result.json")
     write_result(list(stage = "BiocCheck", completed = FALSE,
         options = BIOCCHECK_CI_OPTIONS), out)
+    lane <- require_lane()
     tarball <- require_file(tarball, "source tarball")
     rcheck_dir <- normalizePath(rcheck_dir, winslash = "/", mustWork = TRUE)
     build_output <- require_file(build_output, "R CMD build output")
@@ -408,6 +534,9 @@ run_bioccheck <- function(tarball, rcheck_dir, build_output, out_dir) {
         !identical(meta$PackageVersion, unname(version)) ||
         !isTRUE(meta$isTarBall) || !same_path(meta$installDir, rcheck_dir))
         abort("BiocCheck metadata does not match the checked tarball/installation")
+    if (!identical(major_minor(meta$BiocVersion), lane$bioc_version))
+        abort("BiocCheck reports Bioconductor ", paste(meta$BiocVersion, collapse = " "),
+            " but the lane requires ", lane$bioc_version)
     bioccheck_log <- require_file(
         file.path(meta$BiocCheckDir, "00BiocCheck.log"), "00BiocCheck.log"
     )
@@ -596,11 +725,20 @@ run_summary <- function(evidence) {
     vignettes_built <- file.exists(build_log) &&
         any(grepl("^\\* creating vignettes \\.\\.\\.", readLines(build_log, warn = FALSE)))
     gh <- env$github %||% list()
+    lane <- lane_from_env()
+    lane_ok <- !length(lane_problems(lane))
+    lane_text <- if (lane_ok)
+        sprintf("lane `%s` for `%s`: R %s, Bioconductor %s", lane$id,
+            lane$target_branch, lane$r_version, lane$bioc_version)
+    else
+        "INVALID CI lane (see the environment stage)"
 
     md <- c(
-        "## BiocCheck (R 4.6, Bioc 3.24)",
+        "## Package validation",
         "",
-        "Advisory job: not a required status check. ERRORs and WARNINGs still fail it; NOTEs are listed and do not.",
+        sprintf("Tested on %s; running %s.", lane_text, env$R %||% "an unrecorded R"),
+        "",
+        "ERRORs and WARNINGs from BiocCheckGitClone, R CMD check or BiocCheck, an incomplete stage, missing evidence or a modified checkout fail this job; NOTEs are listed and do not. Whether this check is required for merging is set by the repository ruleset, not by this workflow.",
         "",
         if (isTRUE(bioc$completed))
             "Package BiocCheck validation was performed; its result is shown below."
@@ -610,7 +748,8 @@ run_summary <- function(evidence) {
         "| Stage | Status | Result |",
         "|---|---|---|",
         sprintf("| Environment setup | %s | %s |", status[["environment"]],
-            one_line(c(env$R, "; BiocVersion", env$BiocVersion, "; BiocCheck", env$BiocCheck))),
+            one_line(c(if (lane_ok) paste0("lane ", lane$id, ";"), env$R,
+                "; BiocVersion", env$BiocVersion, "; BiocCheck", env$BiocCheck))),
         sprintf("| Failure-gate self-test (synthetic) | %s | %s |", status[["selftest"]],
             if (is.null(selftest)) "" else sprintf("%s/%s controls behaved as expected",
                 selftest$passed, selftest$total)),
@@ -628,14 +767,19 @@ run_summary <- function(evidence) {
         "### Identity",
         "",
         sprintf("- Event: `%s` on `%s`", gh$event %||% "", gh$ref %||% ""),
-        sprintf("- Tested commit (checkout HEAD): `%s`", env$git_head %||% "unknown"),
+        sprintf("- CI lane: `%s`; target branch `%s`; R `%s`; Bioconductor `%s`; dependency cache `%s`; lanes.json SHA-256 `%s`",
+            lane$id, lane$target_branch, lane$r_version, lane$bioc_version,
+            lane$cache_namespace, lane$lanes_sha256),
+        sprintf("- Tested commit (checkout HEAD): `%s`; tree `%s`", env$git_head %||% "unknown",
+            env$git_tree %||% "unknown"),
         sprintf("- GITHUB_SHA: `%s`; PR head: `%s`", gh$sha %||% "", if (nzchar(gh$pr_head_sha %||% "")) gh$pr_head_sha else "n/a"),
         sprintf("- Tarball: `%s`", sha[2L]),
         sprintf("- Tarball SHA-256: `%s`", sha[1L]),
         sprintf("- Package version: `%s`", bioc$version %||% ""),
         sprintf("- Installation used by BiocCheck: `%s` (log `%s`)", bioc$install_dir %||% "", bioc$install_log %||% ""),
-        sprintf("- %s; BiocVersion %s; BiocManager::version() %s; BiocCheck %s; pandoc %s",
-            env$R %||% "", env$BiocVersion %||% "", env$BiocManager_version %||% "",
+        sprintf("- %s (status `%s`, svn rev `%s`); BiocVersion %s; BiocManager::version() %s; BiocCheck %s; pandoc %s",
+            env$R %||% "", env$R_status %||% "", env$R_svn_rev %||% "",
+            env$BiocVersion %||% "", env$BiocManager_version %||% "",
             env$BiocCheck %||% "", env$pandoc %||% ""),
         sprintf("- Library paths: `%s`", paste(unlist(env$lib_paths), collapse = "`, `")),
         sprintf("- Bioconductor packages by repository version: %s",
@@ -662,8 +806,8 @@ run_summary <- function(evidence) {
         "The maintainer must separately verify subscription and Support Site registration with the DESCRIPTION maintainer email, and that BreastSubtypeR is a watched tag.",
         "Anything marked NOT VERIFIED or NOT EXECUTED above also remains unverified.",
         "",
-        sprintf("Evidence: artifact `BiocCheck-evidence-attempt-%s` (commands, logs, results, tarball and hash).",
-            gh$run_attempt %||% Sys.getenv("GITHUB_RUN_ATTEMPT"))
+        sprintf("Evidence: artifact `package-validation-evidence-%s-attempt-%s` (lane, commands, logs, results, tarball and hash).",
+            lane$id, gh$run_attempt %||% Sys.getenv("GITHUB_RUN_ATTEMPT"))
     )
     if (length(problems))
         md <- c(md, "", "### Evidence problems", "", paste("-", problems))
@@ -930,6 +1074,40 @@ run_selftest <- function(out_dir) {
         !any(grepl("| PASS", md, fixed = TRUE)))
     Sys.unsetenv("OUTCOME_BIOCCHECK")
 
+    # Lane controls: the configured lane passes; a missing or malformed lane
+    # variable, or a cache namespace shared across Bioconductor versions, is
+    # an incomplete result (exit 2), never a pass.
+    lane_vars <- c("CI_LANE", "CI_TARGET_BRANCH", "CI_R_VERSION",
+        "CI_BIOC_VERSION", "CI_CACHE_NAMESPACE", "CI_LANES_SHA256")
+    saved <- Sys.getenv(lane_vars, unset = NA)
+    restore <- function() for (v in lane_vars)
+        if (is.na(saved[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, as.list(saved[v]))
+    expect("lane-configured", 0L, child("lane-configured", "lane"))
+    for (bad in list(
+        list("lane-missing-bioc", "CI_BIOC_VERSION", ""),
+        list("lane-malformed-bioc", "CI_BIOC_VERSION", "3.24.0"),
+        list("lane-malformed-r", "CI_R_VERSION", "4.6.2"),
+        list("lane-missing-id", "CI_LANE", ""),
+        list("lane-foreign-cache", "CI_CACHE_NAMESPACE", "package-validation-bioc-9.99-r-4.6-v1"),
+        list("lane-missing-config-hash", "CI_LANES_SHA256", ""))) {
+        do.call(Sys.setenv, setNames(list(bad[[3L]]), bad[[2L]]))
+        expect(bad[[1L]], EXIT_INCOMPLETE, child(bad[[1L]], "lane"))
+        restore()
+    }
+    # Version matching used by the environment gate (in-process controls).
+    version_case <- function(name, problem, expect_ok)
+        expect(name, if (expect_ok) 0L else 1L, if (is.null(problem)) 0L else 1L)
+    dev <- "Under development (unstable)"
+    version_case("r-4.6-accepts-4.6.2", r_version_problem("4.6", "4.6.2", ""), TRUE)
+    version_case("r-4.6-rejects-4.7.0", r_version_problem("4.6", "4.7.0", ""), FALSE)
+    version_case("r-4.6-rejects-4.5.3", r_version_problem("4.6", "4.5.3", ""), FALSE)
+    version_case("r-4.6-rejects-r-devel", r_version_problem("4.6", "4.6.0", dev), FALSE)
+    version_case("r-devel-accepts-r-devel", r_version_problem("devel", "4.7.0", dev), TRUE)
+    version_case("r-devel-rejects-release", r_version_problem("devel", "4.7.0", ""), FALSE)
+    version_case("bioc-3.24-accepts-3.24.1", bioc_version_problem("3.24", "3.24.1"), TRUE)
+    version_case("bioc-3.25-rejects-3.24.0", bioc_version_problem("3.25", "3.24.0"), FALSE)
+    version_case("bioc-3.24-rejects-3.2", bioc_version_problem("3.24", "3.2"), FALSE)
+
     passed <- vapply(controls, `[[`, logical(1L), "passed")
     for (ct in controls)
         message(sprintf("%-28s expected exit %d, observed %d, result ok: %s -> %s",
@@ -950,13 +1128,14 @@ run_selftest <- function(out_dir) {
 main <- function(args) {
     if (!length(args))
         abort("no mode given")
-    nargs <- c(environment = 2L, gitclone = 2L, rcmdcheck = 2L, bioccheck = 4L,
-        summary = 1L, selftest = 1L, fixture = 2L)
+    nargs <- c(lane = 0L, environment = 2L, gitclone = 2L, rcmdcheck = 2L,
+        bioccheck = 4L, summary = 1L, selftest = 1L, fixture = 2L)
     mode <- args[1L]
     if (!mode %in% names(nargs) || length(args) - 1L != nargs[[mode]])
-        abort("usage: bioccheck-ci.R <mode> <args>; got: ", paste(args, collapse = " "))
+        abort("usage: package-validation-ci.R <mode> <args>; got: ", paste(args, collapse = " "))
     a <- args[-1L]
     switch(mode,
+        lane = run_lane(),
         environment = run_environment(a[1L], a[2L]),
         gitclone = run_gitclone(a[1L], a[2L]),
         rcmdcheck = run_rcmdcheck(a[1L], a[2L]),
