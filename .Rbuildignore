@@ -8,3 +8,4 @@
 ^data-raw$
 ^\.git$
 ^tools/issue-219$
+^\.BBSoptions$
