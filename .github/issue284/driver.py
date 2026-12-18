@@ -1,4 +1,4 @@
-"""Manual x64 pilot. Python standard library only. Run with python3 -B."""
+"""Native ARM64 preflight. Python standard library only. Run with python3 -B."""
 import csv
 import ctypes
 import math
@@ -40,12 +40,18 @@ def verify(root, out, prepare=False):
 
 
 def host(out):
-    require(platform.system() == "Linux" and platform.machine() == "x86_64", "wrong platform")
+    machine = {"ARM64": "aarch64", "X64": "x86_64"}[os.environ["RUNNER_ARCH"]]
+    require(platform.system() == "Linux" and platform.machine() == machine, "wrong platform")
     info = platform.freedesktop_os_release()
     require(info["ID"] == "ubuntu" and info["VERSION_ID"] == "26.04", "wrong Ubuntu image")
     limit = Path("/sys/fs/cgroup")
     cpu = Path("/proc/cpuinfo").read_text().splitlines()
-    model = next(row.split(":", 1)[1].strip() for row in cpu if row.startswith("model name"))
+    # ARM Linux commonly reports implementer, part and revision instead of model name.
+    model = next((row.split(":", 1)[1].strip() for row in cpu if row.startswith("model name")), None)
+    if not model:
+        model = "; ".join(sorted({row.strip() for row in cpu if row.startswith(
+            ("CPU implementer", "CPU part", "CPU variant", "CPU revision", "Hardware"))}))
+    require(model, "missing CPU identification")
     save(out / "runner.json", dict(os=info["PRETTY_NAME"], kernel=platform.release(),
         machine=platform.machine(), image=os.environ["ImageVersion"], cpu=model,
         cpus=os.cpu_count(), affinity=sorted(os.sched_getaffinity(0)),
@@ -184,6 +190,8 @@ def measure(root, out, work):
     save(out / "installation.json", dict(description=desc, files=installed))
     verify(root, out)
     require(digest(tar) == initial and files(tests) == expected, "pre-replay digest or input drift")
+    if os.environ["RUNNER_ARCH"] == "ARM64":
+        return  # Preflight uses the original check, with no second test process.
     env["CHECK_LIB"] = str(check)
     env["R_LIBS"] = os.pathsep.join(filter(None, (str(check), env.get("R_LIBS"))))
     replay = stage("replay", ["Rscript", "--vanilla", driver / "timing.R", driver],

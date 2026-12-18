@@ -9,8 +9,8 @@ permissions:
 jobs:
   measure:
     if: github.event_name == 'push' && github.repository == 'JohanHartmanGroupBioteam/BreastSubtypeR' && github.ref == 'refs/heads/codex/284-timing' && github.event.deleted == false
-    runs-on: ubuntu-26.04
-    timeout-minutes: 180
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 220
     defaults:
       run:
         shell: bash
@@ -29,8 +29,8 @@ jobs:
           echo "OUT=$out" >> "$GITHUB_ENV"
           date -u +%FT%TZ > "$out/started-utc.txt"
           [[ "$REPLICATE" =~ ^attempt-[1-9][0-9]*$ ]]
-          test "$RUNNER_ARCH" = X64
-          test "$(uname -m)" = x86_64
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
 
       - name: Check out the controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -69,7 +69,7 @@ jobs:
           use-public-rspm: true
 
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
-        timeout-minutes: 40
+        timeout-minutes: 90
         with:
           working-directory: deps
           dependencies: '"all"'
@@ -80,9 +80,9 @@ jobs:
             bioc::BiocVersion
             bioc::BiocCheck
           needs: check
-          cache-version: issue284-x64-${{ steps.lane.outputs.cache_namespace }}
+          cache-version: issue284-arm64-${{ steps.lane.outputs.cache_namespace }}
 
-      - name: Measure one ordinary check and one installed replay
+      - name: Preflight native ARM64 and check the unchanged package
         id: clocks
         timeout-minutes: 110
         env:
@@ -118,7 +118,7 @@ jobs:
         if: always() && steps.screen.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: issue284-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: issue284-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/issue284-evidence
           if-no-files-found: error
           retention-days: 14

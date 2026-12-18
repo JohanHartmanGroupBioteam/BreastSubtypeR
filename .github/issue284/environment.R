@@ -40,7 +40,10 @@ inventory <- data.frame(package = ip[, "Package"], version = ip[, "Version"],
   bioc_source = ifelse(bioc, ifelse(valid, "3.25", "unexpected"), ""))
 write.csv(inventory, file.path(out, "dependencies.csv"), row.names = FALSE)
 stopifnot(identical(Sys.info()[["sysname"]], "Linux"),
-          identical(Sys.info()[["machine"]], "x86_64"),
+          identical(Sys.info()[["machine"]], switch(Sys.getenv("RUNNER_ARCH"),
+                    ARM64 = "aarch64", X64 = "x86_64")),
+          identical(R.version$arch, Sys.info()[["machine"]]),
+          l10n_info()[["UTF-8"]],
           identical(R.version$status, "Under development (unstable)"),
           grepl("^[0-9]+$", R.version[["svn rev"]]),
           "binom.kind" %in% names(formals(RNGkind)),
@@ -50,3 +53,12 @@ stopifnot(identical(Sys.info()[["sysname"]], "Linux"),
           all(valid[bioc]), all(c("BiocVersion", "BiocCheck") %in% ip[bioc, "Package"]),
           all(c("gert","jsonlite","rcmdcheck","testthat") %in% ip[, "Package"]),
           !length(find.package("BreastSubtypeR", lib.loc = .libPaths(), quiet = TRUE)))
+# Exercise the native graphics stack outside the test process and the checkout.
+print(capabilities(c("png", "cairo")))
+stopifnot(all(capabilities(c("png", "cairo"))))
+img <- tempfile(fileext = ".png")
+grDevices::png(img, type = "cairo")
+graphics::plot(1:3)
+grDevices::dev.off()
+stopifnot(file.size(img) > 0L)
+cat("PNG bytes", file.size(img), "\n")
