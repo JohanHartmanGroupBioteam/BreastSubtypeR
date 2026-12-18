@@ -52,6 +52,11 @@ run <- function() {
   versions <- vapply(namespaces, function(n) as.character(getNamespaceVersion(n)), "")
   write.csv(data.frame(package = namespaces, version = versions),
             file.path(out, "active-packages.csv"), row.names = FALSE)
-  check_reference(tables)
+  if (identical(commandArgs(trailingOnly = TRUE)[2L], "candidate")) {
+    # The driver also verifies the digest of all ordered per-test outcomes.
+    s <- tables$summary
+    stopifnot(s$files == 73L, s$blocks == 465L, s$passed == 58388L,
+              s$failed == 0L, s$errors == 0L, s$skipped_blocks == 0L, s$warnings == 16L)
+  } else check_reference(tables)
 }
 run()

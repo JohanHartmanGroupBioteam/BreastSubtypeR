@@ -9,14 +9,28 @@ permissions:
 jobs:
   measure:
     if: github.event_name == 'push' && github.repository == 'JohanHartmanGroupBioteam/BreastSubtypeR' && github.ref == 'refs/heads/codex/284-timing' && github.event.deleted == false
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 220
+    name: ${{ matrix.cpu }} pair ${{ matrix.pair }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x64, arm64]
+        pair: [1, 2, 3]
+        include:
+          - cpu: x64
+            runner: ubuntu-26.04
+          - cpu: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 285
     defaults:
       run:
         shell: bash
     env:
       PIN: 435ddf764d239c7483f9506c5c4180b744c2ac05
       TREE: 07dfa8a7082f39f56c309d9c1b645b699026ae79
+      CANDIDATE: b4abc44185231e766347d0e312d35698e206ec2f
+      PAIR: "${{ matrix.pair }}"
+      CPU: ${{ matrix.cpu }}
       REPLICATE: attempt-${{ github.run_attempt }}
       R_KEEP_PKG_SOURCE: "yes"
       _R_CHECK_FORCE_SUGGESTS_: "true"
@@ -29,8 +43,10 @@ jobs:
           echo "OUT=$out" >> "$GITHUB_ENV"
           date -u +%FT%TZ > "$out/started-utc.txt"
           [[ "$REPLICATE" =~ ^attempt-[1-9][0-9]*$ ]]
-          test "$RUNNER_ARCH" = ARM64
-          test "$(uname -m)" = aarch64
+          case "$CPU:$RUNNER_ARCH:$(uname -m)" in
+            x64:X64:x86_64|arm64:ARM64:aarch64) ;;
+            *) exit 2 ;;
+          esac
 
       - name: Check out the controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -46,7 +62,14 @@ jobs:
           path: subject
           persist-credentials: false
 
-      - name: Verify both revisions and resolve the pinned lane
+      - name: Check out the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Verify all revisions and resolve the pinned lane
         id: lane
         run: |
           set -euo pipefail
@@ -80,11 +103,11 @@ jobs:
             bioc::BiocVersion
             bioc::BiocCheck
           needs: check
-          cache-version: issue284-arm64-${{ steps.lane.outputs.cache_namespace }}
+          cache-version: issue284-${{ matrix.cpu }}-${{ steps.lane.outputs.cache_namespace }}
 
-      - name: Preflight native ARM64 and check the unchanged package
+      - name: Measure two ordinary checks followed by separate coverage checks
         id: clocks
-        timeout-minutes: 110
+        timeout-minutes: 175
         env:
           OMP_NUM_THREADS: "2"
           OMP_THREAD_LIMIT: "2"
@@ -96,7 +119,7 @@ jobs:
           TESTTHAT_PARALLEL: "false"
         run: python3 -B controller/.github/issue284/driver.py measure
 
-      - name: Confirm both clean checkouts
+      - name: Confirm three clean checkouts
         if: always() && steps.lane.outcome == 'success'
         run: python3 -B controller/.github/issue284/driver.py verify
 
@@ -118,7 +141,7 @@ jobs:
         if: always() && steps.screen.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: issue284-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: issue284-${{ matrix.cpu }}-pair${{ matrix.pair }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/issue284-evidence
           if-no-files-found: error
           retention-days: 14

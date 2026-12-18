@@ -15,6 +15,13 @@ TREE = "07dfa8a7082f39f56c309d9c1b645b699026ae79"
 INPUTS = "3412871440792f0597517b2870b5844825b70e772fbc804ca567702441207e7a"
 TOTAL = "[ FAIL 0 | WARN 16 | SKIP 0 | PASS 59616 ]"
 BTPE = "Buggy BTPE algorithm used for rbinom()"
+CANDIDATE = "b4abc44185231e766347d0e312d35698e206ec2f"
+CANDIDATE_TREE = "8c7964e96f183733b84aee6f1e9802a15b500088"
+CANDIDATE_INPUTS = "bfcb5b5b5ccbfd4a602f5cc585c0d3ef35068a07aec11b529656425c99ae6b4a"
+LONG_INPUTS = "92f8172a63c2b4cec275a1bea912a2ffc21e3ed394842bf88c245b753b71e824"
+# 59,616 minus 1,248 paired AUTO assertions plus 20 new plot assertions.
+DAILY = "[ FAIL 0 | WARN 16 | SKIP 0 | PASS 58388 ]"
+DAILY_BLOCKS = "36e41adf08ecdd2360762cf3bdb7c94d507ca40ec02c6003a59c0bad017ceee3"
 
 
 def require(ok, message):
@@ -62,12 +69,19 @@ def description(data):
     return fields
 
 
-def unpack(tar, source, tests, out):
+def unpack(tar, source, tests, out, candidate=False):
     """Only materialize authenticated tests. No archive-supplied path is extracted blindly."""
     expected = files(source / "tests")
     save(out / "test-inputs.json", expected)
-    require(len(expected) == 100 and sha(json.dumps(expected, sort_keys=True).encode()) == INPUTS,
+    n, fingerprint = (101, CANDIDATE_INPUTS) if candidate else (100, INPUTS)
+    require(len(expected) == n and sha(json.dumps(expected, sort_keys=True).encode()) == fingerprint,
             "source test inventory drift")
+    long = files(source / "longtests") if candidate else {}
+    if candidate:
+        require(len(long) == 2 and sha(json.dumps(long, sort_keys=True).encode()) == LONG_INPUTS,
+                "Long Tests inventory drift")
+        require((source / ".BBSoptions").read_bytes() == b"RunLongTests: TRUE\n", "enrolment drift")
+        save(out / "long-inputs.json", long)
     hashes = {}
     with tarfile.open(tar, "r:gz") as archive:
         for entry in archive:
@@ -89,6 +103,8 @@ def unpack(tar, source, tests, out):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
     require("DESCRIPTION" in hashes, "missing tarball DESCRIPTION")
+    require({k[10:]: v for k, v in hashes.items() if k.startswith("longtests/")} == long,
+            "Long Tests tarball mismatch")
     require(files(tests) == expected, "missing or extra extracted tests")
     for folder in ("R", "data"):
         for name, value in files(source / folder).items():
@@ -119,7 +135,7 @@ def installation(check, desc, hashes, expected):
     return manifest
 
 
-def original_clock(check, out):
+def original_clock(check, out, total=TOTAL):
     rout = check / "tests/testthat.Rout"
     require(not (check / "tests/testthat.Rout.fail").exists(), "failed test transcript")
     lines = rout.read_text(encoding="utf-8").rstrip().splitlines()
@@ -138,7 +154,7 @@ def original_clock(check, out):
             warnings[match[1]] += 1
     clock = dict(zip(("user", "system", "elapsed"), map(float, values)))
     save(out / "original-test.json", dict(clock, totals=[lines[i] for i in starts], warnings=warnings))
-    require(starts and all(lines[i] == TOTAL for i in starts) and
+    require(starts and all(lines[i] == total for i in starts) and
             lines.index('> test_check("BreastSubtypeR")') < starts[0] and
             not any(x.strip() not in ("", ">") for x in lines[starts[-1]+1:-3]),
             "ambiguous or changed original result")
@@ -147,7 +163,8 @@ def original_clock(check, out):
     return clock
 
 
-def check_gate(check, out):
+def check_gate(check, out, candidate=False):
+    total = DAILY if candidate else TOTAL
     result = json.loads((out / "rcmdcheck-result.json").read_text(encoding="utf-8"))
     lines = (check / "00check.log").read_text(encoding="utf-8").splitlines()
     statuses = [s for s in lines if s.startswith("Status: ")]
@@ -158,6 +175,6 @@ def check_gate(check, out):
             and result["run_outcome"] == "success" and Path(result["rcheck_dir"]).resolve() == check.resolve()
             and result["counts"] == {"error": 0, "warning": 0, "note": 0 if statuses[0] == "Status: OK"
                                       else int(statuses[0].split()[1])}
-            and result["tests"] == ["testthat.Rout"] and result["test_summary"] == [TOTAL],
+            and result["tests"] == ["testthat.Rout"] and result["test_summary"] == [total],
             "ambiguous or failed validation gate")
-    return original_clock(check, out)
+    return original_clock(check, out, total)
