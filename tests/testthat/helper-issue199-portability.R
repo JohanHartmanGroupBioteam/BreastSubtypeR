@@ -634,7 +634,7 @@ issue199_itr_ranks <- function(y, scale) {
     apply(y, 2L, rank, ties.method = "min")
 }
 
-issue199_itr_replay <- function(se, model, draws) {
+issue199_itr_replay <- function(se, model, draws, check_scalar = FALSE) {
     mat <- as.matrix(SummarizedExperiment::assay(se))
     if (!is.double(mat) || !all(is.finite(mat)) || anyDuplicated(rownames(mat)))
         stop("cIHC.itr expression domain", call. = FALSE)
@@ -650,7 +650,13 @@ issue199_itr_replay <- function(se, model, draws) {
     ids <- colnames(mat); classes <- colnames(cent)
     if (!identical(classes, c("Basal", "Her2", "LumA", "LumB", "Normal")))
         stop("cIHC.itr centroid classes", call. = FALSE)
-    measure <- function(y, centre) {
+    # The domain checks exclude missing values and ties. Compute Spearman
+    # as Pearson on the verified ranks, ranking each centroid panel once.
+    cent4 <- cent[use4, 1:4, drop = FALSE]
+    ranks_cent5 <- apply(cent, 2L, rank, ties.method = "min")
+    ranks_cent4 <- apply(cent4, 2L, rank, ties.method = "min")
+    # Keep the original raw-data oracle for exhaustive daily cross-checks.
+    scalar <- function(y, centre) {
         d <- vapply(seq_len(ncol(centre)), function(k)
             apply(y, 2L, function(v) -stats::cor(centre[, k], v, method = "spearman",
                 use = "pairwise.complete.obs")), numeric(ncol(y)))
@@ -677,8 +683,13 @@ issue199_itr_replay <- function(se, model, draws) {
         y <- sweep(mat, 1L, med, "-")
         ranks5[[i]] <- issue199_itr_ranks(y, 2*bound)
         ranks4[[i]] <- issue199_itr_ranks(y[use4, , drop = FALSE], 2*bound)
-        five[[i]] <- measure(y, cent)
-        four[[i]] <- measure(y[use4, , drop = FALSE], cent[use4, 1:4, drop = FALSE])
+        five[[i]] <- -t(stats::cor(ranks_cent5, ranks5[[i]], method = "pearson", use = "all.obs"))
+        four[[i]] <- -t(stats::cor(ranks_cent4, ranks4[[i]], method = "pearson", use = "all.obs"))
+        if (check_scalar) {
+            if (!issue199_itr_exact(five[[i]], scalar(y, cent)) ||
+                !issue199_itr_exact(four[[i]], scalar(y[use4, , drop = FALSE], cent4)))
+                stop("cIHC.itr scalar correlation mismatch at iteration ", i, call. = FALSE)
+        }
         votes[, i] <- classes[apply(five[[i]], 1L, which.min)]
         td <- if (i == 1L) y else td + y
     }

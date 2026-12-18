@@ -31,6 +31,7 @@
 #   environment SOURCE_DIR OUT_DIR
 #   gitclone    SOURCE_DIR OUT_DIR
 #   rcmdcheck   RCHECK_DIR OUT_DIR
+#   longtests   RCHECK_DIR OUT_DIR
 #   bioccheck   TARBALL RCHECK_DIR BUILD_OUTPUT OUT_DIR
 #   summary     EVIDENCE_DIR
 #   selftest    OUT_DIR
@@ -409,6 +410,38 @@ status_count <- function(status_line, word) {
     if (length(m)) as.integer(sub(" .*", "", m)) else 0L
 }
 
+# Only report the completed R process clock. It is part of the full check.
+test_elapsed <- function(path) {
+    if (!file.exists(path)) return(NULL)
+    x <- utils::tail(readLines(path, warn = FALSE), 3L)
+    if (length(x) != 3L || x[1L] != "> proc.time()" ||
+        !grepl("^ *user +system +elapsed *$", x[2L])) return(NULL)
+    seconds <- suppressWarnings(as.numeric(strsplit(trimws(x[3L]), "[[:space:]]+")[[1L]]))
+    if (length(seconds) == 3L && all(is.finite(seconds)) && all(seconds >= 0))
+        seconds[3L]
+}
+
+run_longtests <- function(rcheck_dir, out_dir) {
+    check <- normalizePath(rcheck_dir, mustWork = TRUE)
+    out <- file.path(normalizePath(out_dir, mustWork = TRUE), "longtests-result.json")
+    write_result(list(stage = "Long Tests", completed = FALSE), out)
+    .libPaths(c(check, .libPaths()))
+    installed <- normalizePath(file.path(check, "BreastSubtypeR"), mustWork = TRUE)
+    if (!identical(normalizePath(find.package("BreastSubtypeR")), installed))
+        abort("Long Tests require the checked package")
+    # Use the same extracted tarball, independently of the Git checkout.
+    old <- setwd(file.path(check, "00_pkg_src", "BreastSubtypeR", "longtests"))
+    on.exit(setwd(old))
+    source("testthat.R", local = TRUE)
+    elapsed <- proc.time()[["elapsed"]]
+    stopifnot(identical(normalizePath(getNamespaceInfo(asNamespace("BreastSubtypeR"), "path")), installed),
+              nrow(results) > 0L, all(results$passed > 0L),
+              !any(results$failed > 0L | results$error | results$warning > 0L | results$skipped))
+    write_result(list(stage = "Long Tests", completed = TRUE,
+        passed = sum(results$passed), elapsed = elapsed), out)
+    0L
+}
+
 run_rcmdcheck <- function(rcheck_dir, out_dir) {
     out <- file.path(out_dir, "rcmdcheck-result.json")
     write_result(list(stage = "R CMD check", completed = FALSE), out)
@@ -456,6 +489,7 @@ run_rcmdcheck <- function(rcheck_dir, out_dir) {
         findings = findings,
         tests = I(basename(test_out)),
         test_summary = I(utils::tail(test_summary, 1L)),
+        test_seconds = test_elapsed(file.path(rcheck_dir, "tests", "testthat.Rout")),
         vignette_lines = I(grep("vignette", lines, value = TRUE, ignore.case = TRUE))
     ), out)
     print_counts("R CMD check", counts)
@@ -667,6 +701,8 @@ run_summary <- function(evidence) {
     selftest <- read_result(file.path(evidence, "selftest", "selftest.json"))
     gitclone <- read_result(file.path(evidence, "gitclone", "gitclone-result.json"))
     rcheck <- read_result(file.path(evidence, "check", "rcmdcheck-result.json"))
+    long <- read_result(file.path(evidence, "longtests", "longtests-result.json"))
+    full <- read_result(file.path(evidence, "check", "check-seconds.json"))
     bioc <- read_result(file.path(evidence, "bioccheck", "bioccheck-result.json"))
     console_file <- file.path(evidence, "bioccheck", "bioccheck-console.log")
     console <- if (file.exists(console_file)) readLines(console_file, warn = FALSE) else ""
@@ -689,6 +725,8 @@ run_summary <- function(evidence) {
             identical(as.integer(r$counts$error) + as.integer(r$counts$warning), 0L),
             paste(st[[3L]], "step succeeded without a complete, clean result"))
     }
+    claim("LONGTESTS", isTRUE(long$completed) && isTRUE(long$passed > 0),
+        "Long Tests succeeded without a complete passing record")
     claim("BUILD", file.exists(sha_file) && file.exists(build_log),
         "build step succeeded without tarball hash and build log")
     claim("BIOCCHECK", identical(bioc$options, BIOCCHECK_CI_OPTIONS),
@@ -711,6 +749,7 @@ run_summary <- function(evidence) {
             else "FAIL",
         rcmdcheck = stage_status(outcome("RCMDCHECK"), rcheck),
         bioccheck = stage_status(outcome("BIOCCHECK"), bioc),
+        longtests = stage_status(outcome("LONGTESTS"), long),
         pristine = if (identical(outcome("PRISTINE"), "success")) "PASS"
             else if (outcome("PRISTINE") %in% c("", "skipped")) "NOT EXECUTED" else "FAIL"
     )
@@ -759,6 +798,8 @@ run_summary <- function(evidence) {
         sprintf("| R CMD check --no-manual | %s | %s |", status[["rcmdcheck"]],
             one_line(c(counts_text(rcheck), unlist(rcheck$test_summary)))),
         sprintf("| BiocCheck (existing package) | %s | %s |", status[["bioccheck"]], counts_text(bioc)),
+        sprintf("| Long Tests | %s | %s |", status[["longtests"]],
+            if (isTRUE(long$completed)) sprintf("%d passed", long$passed) else ""),
         sprintf("| Account: Bioc-devel subscription | %s | |", accounts$devel),
         sprintf("| Account: Support Site registration | %s | |", accounts$support),
         sprintf("| Account: BreastSubtypeR watched-tag registration | %s | |", accounts$tag),
@@ -812,6 +853,12 @@ run_summary <- function(evidence) {
     if (length(problems))
         md <- c(md, "", "### Evidence problems", "", paste("-", problems))
 
+    seconds <- function(x) if (is.numeric(x) && length(x) == 1L && is.finite(x))
+        sprintf("%.1f s", x) else "unavailable"
+    md <- c(md, "", "### Elapsed time", "",
+        sprintf("Full check (including ordinary tests) %s. Ordinary test process %s. Separate Long Tests process %s.",
+            seconds(full), seconds(rcheck$test_seconds), seconds(long$elapsed)),
+        "Compare recent runs on the same lane, runner image and R revision. Compare each duration separately.")
     writeLines(md, file.path(evidence, "summary.md"))
     step_summary <- Sys.getenv("GITHUB_STEP_SUMMARY")
     if (nzchar(step_summary))
@@ -1129,7 +1176,7 @@ main <- function(args) {
     if (!length(args))
         abort("no mode given")
     nargs <- c(lane = 0L, environment = 2L, gitclone = 2L, rcmdcheck = 2L,
-        bioccheck = 4L, summary = 1L, selftest = 1L, fixture = 2L)
+        bioccheck = 4L, longtests = 2L, summary = 1L, selftest = 1L, fixture = 2L)
     mode <- args[1L]
     if (!mode %in% names(nargs) || length(args) - 1L != nargs[[mode]])
         abort("usage: package-validation-ci.R <mode> <args>; got: ", paste(args, collapse = " "))
@@ -1139,6 +1186,7 @@ main <- function(args) {
         environment = run_environment(a[1L], a[2L]),
         gitclone = run_gitclone(a[1L], a[2L]),
         rcmdcheck = run_rcmdcheck(a[1L], a[2L]),
+        longtests = run_longtests(a[1L], a[2L]),
         bioccheck = run_bioccheck(a[1L], a[2L], a[3L], a[4L]),
         summary = run_summary(a[1L]),
         selftest = run_selftest(a[1L]),
