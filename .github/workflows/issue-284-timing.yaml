@@ -1,0 +1,124 @@
+name: Issue 284 Linux timing
+'on':
+  push:
+    branches: ['codex/284-timing']
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.event_name == 'push' && github.repository == 'JohanHartmanGroupBioteam/BreastSubtypeR' && github.ref == 'refs/heads/codex/284-timing' && github.event.deleted == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIN: 435ddf764d239c7483f9506c5c4180b744c2ac05
+      TREE: 07dfa8a7082f39f56c309d9c1b645b699026ae79
+      REPLICATE: attempt-${{ github.run_attempt }}
+      R_KEEP_PKG_SOURCE: "yes"
+      _R_CHECK_FORCE_SUGGESTS_: "true"
+    steps:
+      - name: Initialize evidence
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/issue284-evidence"
+          mkdir "$out"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+          date -u +%FT%TZ > "$out/started-utc.txt"
+          [[ "$REPLICATE" =~ ^attempt-[1-9][0-9]*$ ]]
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+
+      - name: Check out the controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+
+      - name: Check out the subject
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PIN }}
+          path: subject
+          persist-credentials: false
+
+      - name: Verify both revisions and resolve the pinned lane
+        id: lane
+        run: |
+          set -euo pipefail
+          python3 -B controller/.github/issue284/driver.py prepare
+          cp subject/.github/ci/lanes.json "$OUT/"
+          bash subject/.github/scripts/resolve-ci-lane.sh "$OUT/lanes.json" devel > "$OUT/lane.txt"
+          grep -Fxq 'lane=r-devel-bioc-3.25' "$OUT/lane.txt"
+          grep -Fxq 'r_version=devel' "$OUT/lane.txt"
+          grep -Fxq 'bioc_version=3.25' "$OUT/lane.txt"
+          cat "$OUT/lane.txt" >> "$GITHUB_OUTPUT"
+          echo 'R_BIOC_VERSION=3.25' >> "$GITHUB_ENV"
+          mkdir deps
+          git -C subject archive "$PIN" | tar -xf - -C deps
+
+      - uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+        with:
+          r-version: ${{ steps.lane.outputs.r_version }}
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05
+        timeout-minutes: 40
+        with:
+          working-directory: deps
+          dependencies: '"all"'
+          extra-packages: |
+            any::rcmdcheck
+            any::jsonlite
+            any::gert
+            bioc::BiocVersion
+            bioc::BiocCheck
+          needs: check
+          cache-version: issue284-x64-${{ steps.lane.outputs.cache_namespace }}
+
+      - name: Measure one ordinary check and one installed replay
+        id: clocks
+        timeout-minutes: 110
+        env:
+          OMP_NUM_THREADS: "2"
+          OMP_THREAD_LIMIT: "2"
+          KMP_DEVICE_THREAD_LIMIT: "2"
+          KMP_TEAMS_THREAD_LIMIT: "2"
+          BIOCPARALLEL_WORKER_NUMBER: "4"
+          OPENBLAS_NUM_THREADS: "1"
+          R_DATATABLE_NUM_THREADS: "1"
+          TESTTHAT_PARALLEL: "false"
+        run: python3 -B controller/.github/issue284/driver.py measure
+
+      - name: Confirm both clean checkouts
+        if: always() && steps.lane.outcome == 'success'
+        run: python3 -B controller/.github/issue284/driver.py verify
+
+      - name: Check the evidence before upload
+        if: always()
+        id: screen
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/issue284-evidence"
+          # Evidence is text only. Block links and credential-shaped output.
+          find . ! -type d ! -type f -print > "$RUNNER_TEMP/unexpected-types"
+          test ! -s "$RUNNER_TEMP/unexpected-types"
+          pattern='(https?|ftp|ssh)://[^/[:space:]]+@|(https?|ftp)://[^[:space:]]*[?]|[?&](sig|key|auth|token|password|signature|secret)=|authorization:[[:space:]]*(basic|bearer)|gh[pousr]_[a-z0-9]{20,}|github_pat_|BEGIN .*PRIVATE KEY'
+          if grep -airE "$pattern" . > /dev/null; then exit 2; else test "$?" -eq 1; fi
+          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/issue284.sha256"
+          cp "$RUNNER_TEMP/issue284.sha256" SHA256SUMS
+
+      - name: Retain evidence including incomplete runs
+        if: always() && steps.screen.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: issue284-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue284-evidence
+          if-no-files-found: error
+          retention-days: 14
