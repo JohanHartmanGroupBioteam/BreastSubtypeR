@@ -218,6 +218,15 @@ jobs:
             "$EVIDENCE_DIR/build/build-output.txt" "$EVIDENCE_DIR/bioccheck" \
             2>&1 | tee "$EVIDENCE_DIR/bioccheck/bioccheck-console.log"
 
+      - name: Require the ordinary suite to pass in a single R session
+        if: ${{ !cancelled() && steps.rcmdcheck_run.outcome == 'success' && steps.rcmdcheck.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        env:
+          RCHECK: ${{ steps.build.outputs.rcheck }}
+        run: |
+          Rscript --vanilla "$GITHUB_WORKSPACE/.github/scripts/serial-tests.R" \
+            "$RCHECK" "$EVIDENCE_DIR/serial.csv" 2>&1 | tee "$EVIDENCE_DIR/serial.log"
+
       - name: Run Long Tests against the checked installation
         id: longtests
         if: ${{ !cancelled() && steps.rcmdcheck_run.outcome == 'success' && steps.rcmdcheck.outcome == 'success' }}
