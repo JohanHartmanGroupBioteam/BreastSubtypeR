@@ -338,6 +338,8 @@ test_that("a req abort inside prediction clears the result and can recover", {
     shiny::testServer(env$server, {
         shiny_defaults(session, method = "AIMS")
         session$setInputs(run = 1)
+        expect_match(output$pie1$src, "^data:image/png;base64,")
+        expect_match(output$heat2$src, "^data:image/png;base64,")
         previous <- current_prediction()$calls
         mapped <- reactive_files$data_input
         ## Deliberately corrupt internal mapped state to reach req(se_SSP).
@@ -353,6 +355,8 @@ test_that("a req abort inside prediction clears the result and can recover", {
         expect_error(output$download, "No current prediction")
         reactive_files$data_input <- mapped
         session$setInputs(run = 3)
+        expect_match(output$pie1$src, "^data:image/png;base64,")
+        expect_match(output$heat2$src, "^data:image/png;base64,")
         expect_null(reactive_files$error)
         expect_identical(current_prediction()$calls, previous)
         expect_true(file.exists(output$download))

@@ -4,7 +4,8 @@
 # failure-gate self-tests; BiocCheckGitClone on the untouched checkout; one
 # R CMD build; one complete R CMD check --no-manual of that tarball; BiocCheck
 # (existing-package mode) of the same tarball, reusing the installation made by
-# R CMD check; source-integrity check; summary; evidence upload, also on failure.
+# R CMD check; Long Tests from that source and installation;
+# source-integrity check; summary; evidence upload, also on failure.
 #
 # Gate: any ERROR or WARNING from BiocCheckGitClone, R CMD check or BiocCheck,
 # an incomplete stage, missing or inconsistent evidence, a source/tarball/
@@ -63,7 +64,7 @@ jobs:
       - name: Create the evidence directory
         run: |
           evidence="$RUNNER_TEMP/package-validation-evidence"
-          for d in lane environment selftest gitclone build check bioccheck; do
+          for d in lane environment selftest gitclone build check bioccheck longtests; do
             mkdir -p "$evidence/$d"
           done
           echo "EVIDENCE_DIR=$evidence" >> "$GITHUB_ENV"
@@ -189,7 +190,9 @@ jobs:
           TARBALL: ${{ steps.build.outputs.tarball }}
         run: |
           echo "(cd $PWD) R CMD check --no-manual $TARBALL" >> "$EVIDENCE_DIR/commands.txt"
+          start=$SECONDS
           R CMD check --no-manual "$TARBALL" 2>&1 | tee rcmdcheck-console.log
+          echo "$((SECONDS - start))" > check-seconds.json
 
       - name: Require no R CMD check ERROR or WARNING
         id: rcmdcheck
@@ -215,6 +218,25 @@ jobs:
             "$EVIDENCE_DIR/build/build-output.txt" "$EVIDENCE_DIR/bioccheck" \
             2>&1 | tee "$EVIDENCE_DIR/bioccheck/bioccheck-console.log"
 
+      - name: Require the ordinary suite to pass in a single R session
+        if: ${{ !cancelled() && steps.rcmdcheck_run.outcome == 'success' && steps.rcmdcheck.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        env:
+          RCHECK: ${{ steps.build.outputs.rcheck }}
+        run: |
+          Rscript --vanilla "$GITHUB_WORKSPACE/.github/scripts/serial-tests.R" \
+            "$RCHECK" "$EVIDENCE_DIR/serial.csv" 2>&1 | tee "$EVIDENCE_DIR/serial.log"
+
+      - name: Run Long Tests against the checked installation
+        id: longtests
+        if: ${{ !cancelled() && steps.rcmdcheck_run.outcome == 'success' && steps.rcmdcheck.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        env:
+          RCHECK: ${{ steps.build.outputs.rcheck }}
+        run: |
+          Rscript --vanilla "$PV_CI" longtests "$RCHECK" "$EVIDENCE_DIR/longtests" \
+            2>&1 | tee "$EVIDENCE_DIR/longtests/console.log"
+
       - name: Verify the checkout was not modified
         id: pristine
         if: ${{ always() }}
@@ -236,6 +258,7 @@ jobs:
           OUTCOME_BUILD: ${{ steps.build.outcome }}
           OUTCOME_RCMDCHECK: ${{ steps.rcmdcheck.outcome }}
           OUTCOME_BIOCCHECK: ${{ steps.bioccheck.outcome }}
+          OUTCOME_LONGTESTS: ${{ steps.longtests.outcome }}
           OUTCOME_PRISTINE: ${{ steps.pristine.outcome }}
         run: |
           if [ -z "${EVIDENCE_DIR:-}" ] || ! command -v Rscript > /dev/null; then

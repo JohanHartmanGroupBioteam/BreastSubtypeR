@@ -75,7 +75,9 @@ test_that("identical votes and bounded averages do not identify iteration ranks"
         se <- f$data_input$se_NC
         model <- issue199_itr_model()
         draw <- issue199_itr_selections(se, ds)
-        a <- issue199_itr_replay(se, model, draw)
+        # Compare every distance with the scalar oracle on both datasets,
+        # for both gene panels and all 100 iterations before any rounding.
+        a <- issue199_itr_replay(se, model, draw, check_scalar = TRUE)
         pair <- if (ds == "OSLO2EMIT0obj") c(6L, 9L) else c(5L, 10L)
         expect_false(setequal(draw[[pair[1L]]], draw[[pair[2L]]]))
         draw[pair] <- rev(draw[pair])

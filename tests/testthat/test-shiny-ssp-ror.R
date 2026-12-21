@@ -93,6 +93,8 @@ test_that("both SSP exports match the public API on each packaged example and on
                 expected_tsv <- ssp_reference_tsv(expected)
                 session$setInputs(k_subtypes = if (four) "4" else "5", run = i)
                 p <- current_prediction()
+                expect_match(output$pie1$src, "^data:image/png;base64,")
+                expect_match(output$heat2$src, "^data:image/png;base64,")
                 html <- output$export_selector$html
                 expect_match(html, 'value="calls" checked', fixed = TRUE)
                 expect_match(html, "Full metrics (incl. ROR)", fixed = TRUE)
@@ -153,6 +155,19 @@ test_that("partial and zero evidence preserve native cells, sample IDs, and sing
             do.call(session$setInputs, upload_files)
             session$setInputs(map = 1)
             session$setInputs(run = 1)
+            # A mock session can retain a renderer error until its output is
+            # read. Check the real plots independently of the exports.
+            expect_match(output$pie1$src, "^data:image/png;base64,")
+            if (length(cols) == 1L) {
+                expect_error(output$heat2, "Vis_heatmap requires at least two genes and two samples")
+            } else {
+                # Known limitation: partial rows leave nonfinite colour breaks.
+                # Compare the app condition with the direct heatmap call.
+                p <- current_prediction()
+                direct <- expect_error(Vis_heatmap(as.matrix(p$matrix), p$plot), "ColorMapping")
+                expect_identical(conditionMessage(expect_error(output$heat2, "ColorMapping")),
+                    conditionMessage(direct))
+            }
             expect_identical(ssp_read_export(output$download), ssp_reference_tsv(expected[, 1:2]))
             session$setInputs(export_kind = current_prediction()$ssp$full_choice)
             path <- output$download
@@ -238,6 +253,8 @@ test_that("optional mapping, prediction and alignment errors are cached and leav
                 session$setInputs(map = 2)
             }
             session$setInputs(run = i)
+            expect_match(output$pie1$src, "^data:image/png;base64,")
+            expect_match(output$heat2$src, "^data:image/png;base64,")
             p <- current_prediction()
             calls <- ssp_read_export(output$download)
             choice <- p$ssp$full_choice
@@ -265,6 +282,8 @@ test_that("optional mapping, prediction and alignment errors are cached and leav
         }
         state$fault <- ""
         session$setInputs(run = 4)
+        expect_match(output$pie1$src, "^data:image/png;base64,")
+        expect_match(output$heat2$src, "^data:image/png;base64,")
         session$setInputs(export_kind = current_prediction()$ssp$full_choice)
         expect_null(output$ssp_ror_notice)
         expect_identical(download_filename(), "results-sspbc-5class-full.txt")
@@ -290,12 +309,15 @@ test_that("both callbacks revoke SSP exports across input and prediction changes
             do.call(session$setInputs, upload_files)
             session$setInputs(map = 1)
             session$setInputs(run = 1)
+            expect_match(output$pie1$src, "^data:image/png;base64,")
+            expect_match(output$heat2$src, "^data:image/png;base64,")
             old <- current_prediction()
             session$setInputs(export_kind = old$ssp$full_choice)
             expect_identical(download_filename(), "results-sspbc-5class-full.txt")
             path <- tempfile()
             write_download(path)
             expect_equal(ncol(ssp_read_export(path)), 32L)
+            expect_identical(ssp_read_export(path)$PatientID, old$calls$PatientID)
             if (change %in% names(upload_files)) {
                 replacement <- upload_files[change]
                 replacement[[1]]$name <- "replacement.txt"
@@ -309,6 +331,8 @@ test_that("both callbacks revoke SSP exports across input and prediction changes
                 rerun = session$setInputs(run = 2))
             if (change == "rerun") {
                 expect_false(is.null(current_prediction()))
+                expect_match(output$pie1$src, "^data:image/png;base64,")
+                expect_match(output$heat2$src, "^data:image/png;base64,")
                 expect_match(output$export_selector$html, 'value="calls" checked', fixed = TRUE)
                 msg <- "does not provide this export"
             } else {
@@ -328,6 +352,8 @@ test_that("both callbacks revoke SSP exports across input and prediction changes
             if (change == "method") {
                 session$setInputs(run = 2, export_kind = "full")
                 expect_identical(current_prediction()$method, "AIMS")
+                expect_match(output$pie1$src, "^data:image/png;base64,")
+                expect_match(output$heat2$src, "^data:image/png;base64,")
                 expect_false(grepl("Full metrics (incl. ROR)", output$export_selector$html, fixed = TRUE))
                 expect_error(write_download(dest), "does not provide this export")
             }
