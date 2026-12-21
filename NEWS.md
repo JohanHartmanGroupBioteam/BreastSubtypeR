@@ -1,3 +1,16 @@
+# BreastSubtypeR 1.7.2
+
+## Tests
+
+* Ordinary package checks run test files in parallel and reuse ranks in
+  reference tests to reduce repeated work (#284).
+* Twelve of the 24 AUTO combinations of sample order and input settings
+  run in ordinary checks. Bioconductor Long Tests cover the other 12.
+  GitHub Actions runs both suites and repeats the ordinary tests in one
+  R session to preserve cross-file regression coverage.
+
+Scientific calculations and user-facing functionality are unchanged.
+
 # BreastSubtypeR 1.7.1
 
 ## Documentation
